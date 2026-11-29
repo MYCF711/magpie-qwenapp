@@ -1,7 +1,7 @@
 {
   "name": "magpie-qwenapp",
-  "version": "0.2.0-beta.1",
-  "description": "Magpie provider for QianwenApp with phone/SMS Beta login, local cookie import, native signed chat, live models and incremental SSE.",
+  "version": "0.2.0-beta.3",
+  "description": "Magpie provider for QianwenApp with SMS Beta login, local Windows cookie import, signed chat, live models and incremental SSE.",
   "type": "module",
   "main": "./index.mjs",
   "exports": "./index.mjs",
@@ -16,8 +16,12 @@
     "icon-official.png",
     "official",
     "README.md",
+    "HANDOFF.md",
     "LICENSE",
-    "NOTICE.md"
+    "NOTICE.md",
+    "AGENTS.md",
+    "CHECKLIST.md",
+    "ERROR-CODES.md"
   ],
   "keywords": [
     "magpie",
@@ -31,7 +35,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MYCF711/magpie-qwenapp.git"
+    "url": "git+ssh://git@github.com/providers-aaaa/magpie-qwenapp.git"
   },
   "engines": {
     "node": ">=22.19.0"

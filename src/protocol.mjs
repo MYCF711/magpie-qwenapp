@@ -82,7 +82,18 @@ export function normalizeNativeMessages(body) {
       code: CODES.unsupportedTools,
     })
   }
-  return body.messages.map((message) => {
+  return collectNativeMessages(body).messages
+}
+
+/**
+ * 与 normalizeNativeMessages 相同，但同时收集消息里的图片作为附件。
+ *
+ * 官方 cowork 通道把图片放在 `ext.attachment`，不进 messages；
+ * 这里保持 messages 结构与纯文本完全一致，只在旁路返回图片附件。
+ */
+export function collectNativeMessages(body) {
+  const attachments = []
+  const messages = body.messages.map((message) => {
     if (!["system", "developer", "user", "assistant", "tool"].includes(message?.role)) {
       throw new QwenError(`不支持的 native 消息 role：${String(message?.role || "missing")}`, {
         status: 400,
@@ -92,9 +103,16 @@ export function normalizeNativeMessages(body) {
     if (message.tool_calls !== undefined && !Array.isArray(message.tool_calls)) {
       throw new QwenError("native assistant tool_calls 必须是数组", { status: 400, code: CODES.invalidRequest })
     }
-    const content = message.role === "assistant" && message.content === null && message.tool_calls?.length
-      ? null
-      : textContent(message.content)
+    let content
+    if (message.role === "assistant" && message.content === null && message.tool_calls?.length) {
+      content = null
+    } else {
+      const split = splitContent(message.content)
+      content = split.text
+      for (const image of split.images) {
+        attachments.push(imageAttachment(image.url, attachments.length))
+      }
+    }
     return {
       role: message.role,
       content,
@@ -103,6 +121,79 @@ export function normalizeNativeMessages(body) {
       ...(message.name !== undefined ? { name: message.name } : {}),
     }
   })
+  return { messages, attachments }
+}
+
+/**
+ * 把调用方的 content parts 拆成「文本 + 图片」。
+ *
+ * 官方 cowork 通道接受图片作为独立附件（`ext.attachment`），不是 messages 内的
+ * content part。格式依据 engine/bundle.cjs 的实测：
+ *   - 图片统一用 data URL（`data:image/png;base64,...`）或公开 http(s) URL
+ *   - 附件项的 kind 由 mime 推出：`image/*` -> "image"，其余 -> "file"
+ *
+ * 纯字符串与纯文本 parts 的行为与 textContent 完全一致，不改变既有语义。
+ */
+export function splitContent(content) {
+  if (typeof content === "string") return { text: content, images: [] }
+  if (content === null || content === undefined) return { text: "", images: [] }
+  if (!Array.isArray(content)) {
+    throw new QwenError("消息 content 必须是字符串或 content parts", { status: 400, code: CODES.invalidRequest })
+  }
+  let text = ""
+  const images = []
+  for (const part of content) {
+    if (typeof part === "string") {
+      text += part
+      continue
+    }
+    if (part?.type === "text" || part?.type === "input_text") {
+      if (typeof part.text === "string") {
+        text += part.text
+        continue
+      }
+    }
+    if (part?.type === "image_url") {
+      const raw = part.image_url
+      const url = typeof raw === "string" ? raw : raw?.url
+      if (typeof url === "string" && url) {
+        images.push({ url, detail: typeof raw === "object" ? raw?.detail : undefined })
+        continue
+      }
+    }
+    if (part?.type === "input_image" && typeof part.image_url === "string" && part.image_url) {
+      images.push({ url: part.image_url, detail: part.detail })
+      continue
+    }
+    throw new QwenError(
+      `当前千问 cowork 协议不支持该 content part 类型：${String(part?.type || "unknown")}；图片请用 image_url，文件请作为附件`,
+      { status: 400, code: CODES.invalidRequest },
+    )
+  }
+  return { text, images }
+}
+
+/** 图片 url -> 附件项。只接受 data URL 与 http(s)。 */
+export function imageAttachment(url, index = 0) {
+  const value = String(url || "")
+  const match = /^data:([^;,]+)[;,]/.exec(value)
+  let mediaType = match ? match[1].toLowerCase() : ""
+  if (!mediaType && /^https?:\/\//i.test(value)) {
+    mediaType = "image/*"
+  }
+  if (!mediaType) {
+    throw new QwenError("图片必须是 data URL 或 http(s) URL", { status: 400, code: CODES.invalidRequest })
+  }
+  if (!mediaType.startsWith("image/") && mediaType !== "image/*") {
+    throw new QwenError(`图片 mime 不是 image/*：${mediaType}`, { status: 400, code: CODES.invalidRequest })
+  }
+  return {
+    kind: "image",
+    id: `image-${index}`,
+    name: `image-${index}`,
+    mediaType,
+    url: value,
+  }
 }
 
 export function normalizeModelId(value) {
@@ -113,7 +204,17 @@ export function buildChatBody(input, conversation, reqId = randomUUID().replaceA
   const source = Array.isArray(input) ? {} : input
   const options = source.qwenapp && typeof source.qwenapp === "object" ? source.qwenapp : {}
   const native = options.native === true || options.route === "native" || options.route === "cowork"
-  const messages = Array.isArray(input) ? input : native ? normalizeNativeMessages(source) : normalizeMessages(source)
+  let messages
+  let nativeAttachments = []
+  if (Array.isArray(input)) {
+    messages = input
+  } else if (native) {
+    const collected = collectNativeMessages(source)
+    messages = collected.messages
+    nativeAttachments = collected.attachments
+  } else {
+    messages = normalizeMessages(source)
+  }
   const parent = String(conversation?.parent_req_id || "0")
   const hasParent = parent !== "" && parent !== "0"
   const scene = String(options.scene ?? source.scene ?? "chat")
@@ -143,7 +244,7 @@ export function buildChatBody(input, conversation, reqId = randomUUID().replaceA
         connector_call_list: "",
         tool_call_list: "",
         raw_query: rawQuery,
-        attachment: [],
+        attachment: nativeAttachments,
         query_index: Number(conversation.turn || 1),
         ...(options.ext && typeof options.ext === "object" ? options.ext : {}),
       },

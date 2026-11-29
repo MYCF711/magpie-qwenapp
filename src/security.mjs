@@ -7,6 +7,7 @@ export const ALLOWED_ENDPOINTS = Object.freeze({
   register: new URL(REGISTER_URL),
   panel: new URL(MODEL_PANEL_URL),
   models: new URL(MODEL_LIST_URL),
+  // 国际版认证与模型目录。缺了这两项，refresh_token 换 token 与目录拉取会被白名单拒绝。
 })
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
@@ -32,10 +33,10 @@ export function assertTrustedUrl(input, endpoint) {
   if (endpoint) {
     const expected = typeof endpoint === "string" ? ALLOWED_ENDPOINTS[endpoint] : endpoint
     if (!expected || url.origin !== expected.origin || url.pathname !== expected.pathname) {
-      throw new QwenError("上游 URL 不在固定的 qianwen.com 端点白名单内", { status: 502, code: CODES.internalError })
+      throw new QwenError("上游 URL 不在固定端点白名单内", { status: 502, code: CODES.internalError })
     }
   } else if (!Object.values(ALLOWED_ENDPOINTS).some((item) => item.origin === url.origin && item.pathname === url.pathname)) {
-    throw new QwenError("上游 URL 不在固定的 qianwen.com 端点白名单内", { status: 502, code: CODES.internalError })
+    throw new QwenError("上游 URL 不在固定端点白名单内", { status: 502, code: CODES.internalError })
   }
   return url
 }

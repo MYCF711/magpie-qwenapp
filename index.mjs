@@ -85,7 +85,7 @@ export async function QwenAppAuthPlugin() {
 
     provider: {
       id: PROVIDER,
-      async models(_provider, { auth } = {}) {
+      async models(provider, { auth } = {}) {
         return runtime.models(auth)
       },
     },

@@ -156,3 +156,96 @@ test("native 标准 tools/tool_choice/tool role 原样保留，Web 仍 400，且
     (error) => error.status === 400 && error.code === "unsupported_tools",
   )
 })
+
+// ── 图片（识图）支持 ──
+
+test("splitContent: 纯字符串与纯文本 parts 行为不变", async () => {
+  const { splitContent } = await import("../src/protocol.mjs")
+  assert.deepEqual(splitContent("hello"), { text: "hello", images: [] })
+  assert.deepEqual(
+    splitContent([{ type: "text", text: "a" }, { type: "input_text", text: "b" }]),
+    { text: "ab", images: [] },
+  )
+  assert.deepEqual(splitContent(null), { text: "", images: [] })
+})
+
+test("splitContent: 提取 image_url（对象与字符串两种形态）", async () => {
+  const { splitContent } = await import("../src/protocol.mjs")
+  const a = splitContent([
+    { type: "text", text: "看图" },
+    { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+  ])
+  assert.equal(a.text, "看图")
+  assert.equal(a.images.length, 1)
+  assert.equal(a.images[0].url, "data:image/png;base64,AAAA")
+
+  const b = splitContent([{ type: "image_url", image_url: "https://x/y.png" }])
+  assert.equal(b.images[0].url, "https://x/y.png")
+})
+
+test("splitContent: input_image（Responses 风格）也能提取", async () => {
+  const { splitContent } = await import("../src/protocol.mjs")
+  const r = splitContent([{ type: "input_image", image_url: "data:image/jpeg;base64,BB", detail: "auto" }])
+  assert.equal(r.images.length, 1)
+  assert.equal(r.images[0].detail, "auto")
+})
+
+test("splitContent: 不支持的 part 仍显式报错，不静默丢弃", async () => {
+  const { splitContent } = await import("../src/protocol.mjs")
+  assert.throws(() => splitContent([{ type: "audio", audio: {} }]), (e) => e.code === "invalid_request")
+})
+
+test("imageAttachment: data URL 推出 mediaType，kind 为 image", async () => {
+  const { imageAttachment } = await import("../src/protocol.mjs")
+  const att = imageAttachment("data:image/jpeg;base64,CCCC", 0)
+  assert.equal(att.kind, "image")
+  assert.equal(att.mediaType, "image/jpeg")
+  assert.equal(att.url, "data:image/jpeg;base64,CCCC")
+})
+
+test("imageAttachment: http(s) 图用 image/* 占位", async () => {
+  const { imageAttachment } = await import("../src/protocol.mjs")
+  assert.equal(imageAttachment("https://x/y.png", 1).mediaType, "image/*")
+})
+
+test("imageAttachment: 非图片 data URL 必须拒绝", async () => {
+  const { imageAttachment } = await import("../src/protocol.mjs")
+  assert.throws(() => imageAttachment("data:application/pdf;base64,X"), (e) => e.code === "invalid_request")
+  assert.throws(() => imageAttachment("not-a-url"), (e) => e.code === "invalid_request")
+})
+
+test("collectNativeMessages: 图片进 attachments，messages 结构不变", async () => {
+  const { collectNativeMessages } = await import("../src/protocol.mjs")
+  const out = collectNativeMessages({
+    messages: [
+      { role: "user", content: [{ type: "text", text: "这是什么" }, { type: "image_url", image_url: { url: "data:image/png;base64,DDDD" } }] },
+    ],
+  })
+  assert.equal(out.messages.length, 1)
+  assert.equal(out.messages[0].content, "这是什么", "messages 内只留文本")
+  assert.equal(out.attachments.length, 1)
+  assert.equal(out.attachments[0].kind, "image")
+  assert.equal(out.attachments[0].url, "data:image/png;base64,DDDD")
+})
+
+test("buildChatBody: 图片落到 ext.attachment，纯文本时为空数组", async () => {
+  const { buildChatBody } = await import("../src/protocol.mjs")
+  const conv = { session_id: "s1", topic_id: "t1", turn: 1, parent_req_id: "0" }
+  const withImage = buildChatBody(
+    {
+      model: "Qwen",
+      qwenapp: { native: true },
+      messages: [{ role: "user", content: [{ type: "text", text: "看图" }, { type: "image_url", image_url: { url: "data:image/png;base64,EEEE" } }] }],
+    },
+    conv,
+  )
+  assert.equal(withImage.ext.attachment.length, 1)
+  assert.equal(withImage.ext.attachment[0].kind, "image")
+  assert.equal(withImage.messages[0].content, "看图")
+
+  const textOnly = buildChatBody(
+    { model: "Qwen", qwenapp: { native: true }, messages: [{ role: "user", content: "纯文本" }] },
+    conv,
+  )
+  assert.deepEqual(textOnly.ext.attachment, [], "纯文本时 attachment 必须是空数组")
+})

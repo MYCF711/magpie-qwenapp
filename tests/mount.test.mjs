@@ -8,7 +8,7 @@ import { syntheticAuth, registerPayload, sseResponse, chatRequest } from "./help
 const { QwenAppAuthPlugin } = entry
 const STATIC_MODEL_IDS = ["Qwen", "qwen3.7-max", "qwen3.8-flash", "qwen3.8-max", "qwen4-max"]
 
-test("入口只有一个插件工厂，挂载八项调用钩和账号身份字段", async () => {
+test("入口为国内版插件工厂，八项调用钩齐全", async () => {
   assert.deepEqual(Object.entries(entry).filter(([, value]) => typeof value === "function").map(([key]) => key), ["QwenAppAuthPlugin"])
   assert.equal(typeof entry._internal, "object")
   const plugin = await QwenAppAuthPlugin()
@@ -146,3 +146,4 @@ test("loader.fetch 每次重新 getAuth，请求只使用当次账号", async (t
   assert.deepEqual(chatCookies, [parseCredential(second.key).cookie, parseCredential(third.key).cookie])
   assert.notEqual(chatCookies[0], chatCookies[1])
 })
+

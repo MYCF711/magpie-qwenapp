@@ -25,6 +25,7 @@ test("HTTPS host allowlist 精确匹配，拒绝 http/userinfo/伪造后缀/IP/�
   for (const [name, endpoint] of Object.entries(ALLOWED_ENDPOINTS)) {
     assert.equal(assertTrustedUrl(endpoint.href, name).href, endpoint.href)
   }
+  // 国际版端点必须能过白名单：此前缺失会让 refresh_token 登录必失败。
   const native = ALLOWED_ENDPOINTS.nativeChat
   const web = ALLOWED_ENDPOINTS.chat
   assert.equal(native.pathname, "/v1/chat/completions")

@@ -1,5 +1,10 @@
 # NOTICE
 
+## magpie-alysis-auth（浏览器登录模式）
+
+- 来源：本机安装的 `magpie-alysis-auth`（MIT），其 `src/browser-login.mjs` 来自 WPS 灵犀 0.4.11 的 MIT 实现。
+- 采用内容：`src/intl/browser-login.mjs` 的「一次性 Chromium 窗口 + CDP 读取登录态」模式、候选浏览器列表与端口/调试探测思路；按 Qwen 国际版的 cookie/localStorage 读取重写，业务凭据处理为本插件自写。
+
 ## magpie-plugin-scaffold v0.3.15
 
 - 仓库：https://github.com/MYCF711/magpie-plugin-scaffold
@@ -18,7 +23,7 @@
 - magpie-community/plugins：CodeArts / zen-free 的 SSE 解析与折叠、raccoon / workbuddy 的刷新单飞模式。
 - sabercomo/magpie-workbuddy-plus：原子缓存与权限位模式。
 - MYCF711 的 magpie-magicrew-auth、magpie-officeace：refresh 单飞模式。
-- 同作者的 magpie-wps-lingxi 插件：空闲读取不丢在飞块的 reader 模式。
+- providers-aaaa/magpie-wps-lingxi：空闲读取不丢在飞块的 reader 模式。
 
 ## 千问 / QianwenApp
 

@@ -1,53 +1,56 @@
 # magpie-qwenapp
 
-把 **千问（Qianwen / Qwen）** 接入 [magpie](https://github.com/yetone/magpie)，用标准 **OpenAI Chat Completions** 协议调用千问模型。
+将 **千问 5.2.7.307** 接入 magpie，以 OpenAI Chat Completions 协议使用千问模型。支持手机短信登录（Beta）与 Windows 本地登录态导入；运行期不启动 `qianwen.exe`、不加载官方 DLL、不依赖浏览器 DOM，也不修改 magpie 的全局代理。
 
-插件使用千问**原生 cowork 通道**（`/v1/chat/completions` + WSG / signWg 签名），不是 Web 网页接口。因此：
+## 功能
 
-- **不注入官方系统提示词**：调用方的 `system` / `user` / `assistant` 原样透传，实测 `prompt_tokens` 与调用方内容一致（Web 通道同一句话是 4192，原生是 58）。
-- **不启动官方客户端**：运行期不需要 `qianwen.exe`、不加载官方 DLL。
-- **支持原生工具调用**：标准 `tools` / `tool_choice` / `tool_calls`，包括流式 `delta.tool_calls`。
-- **真流式**：逐块驱动 `ReadableStream`，支持取消、空闲超时和 UTF-8 断字。
-- **真实用量**：直接读上游 `total_usage`，没有读数时不估算。
+- **手机短信登录（Beta）**：手机号 + 6 位验证码，纯 HTTP 完成，不需要二维码、浏览器或官方客户端；完整原生字段存在时才保存为原生账号。
+- **一次导入，脱客户端运行**：本地解开 Chromium Cookie 与千问原生账号凭据，凭据只进入 magpie 的账号槽。
+- **原生 API Key 风格**：标准 `messages`、`system`、`stream`、模型目录、非流式响应和真实 token usage。
+- **两条协议分层**：原生 cowork WSG 与 Web Baxia/HMAC 独立实现，不混用签名或路由字段。
+- **不注入客户端提示词**：插件不读取或添加官方 CMS persona、客户端身份句或工具提示词；调用方自己的 `system` / `user` / `assistant` 内容保留。
+- **原生工具调用**：cowork 通道保留标准 `tools`、`tool_choice`、`tool_call_id` 与流式 `tool_calls` 分片，不做提示词模拟。
+- **识图（图片输入）**：`content` 支持 `image_url` / `input_image` part，图片按官方格式转成 `ext.attachment` 投递（data URL 或 http(s) 均可），消息正文只保留文本。不支持的 part 类型显式报错，不静默丢弃。
+- **真流式**：UTF-8 增量解码，处理 CRLF、多行 `data`、正文快照去重、提前取消与空闲超时；非流式复用同一状态机。
+- **动态模型目录**：优先读取账号模型 panel，失败时使用受控回退，不用未知模型继承第一项元数据。
+- **安全默认**：固定 HTTPS origin/path allowlist、禁 userinfo 与非默认端口、`redirect: error`、有界错误/响应体、敏感头隔离、日志脱敏、按账号隔离的原子缓存。
 
-## 安装
+## 环境与安装
+
+- magpie ≥ `0.1.4342`（本机验收版本），Node.js ≥ `22.19.0`。
+- 手机短信方式不需要官方客户端；Windows 导入方式才要求本机已有登录态，导入时为释放 Cookie 数据库锁需完全退出客户端，导入后不再需要客户端进程。
+
+本地目录安装（已在主 magpie 0.1.4342 实测）：
 
 ```bash
-magpie plugin add github:MYCF711/magpie-qwenapp
+magpie plugin add "D:\DeepSeek Harness\反代\qwenapp"
+magpie plugin login qwenapp 1
 ```
 
-要求 Node.js ≥ 22.19.0。
+私密组织成员通过 SSH 安装与追更：
 
-## 登录
-
-三种方式，按顺序排列：
-
-| 方式 | 命令 | 说明 |
-|---|---|---|
-| **手机号 + 短信验证码** | `magpie plugin login qwenapp 1` | 不需要官方客户端、二维码或浏览器。依次输入手机号和 6 位验证码，输入 `0` 可重发。凭据完整后由 magpie 保存。 |
-| **导入 Windows 客户端** | `magpie plugin login qwenapp 2` | 从本机已登录的千问客户端读取登录态。需要临时完全退出客户端以释放 Cookie 数据库锁；导入后不再需要它。 |
-| **粘贴凭据** | `magpie plugin login qwenapp 3` | 手动粘贴 Cookie 或完整凭据。纯 Cookie 只能走 Web 兼容通道。 |
-
-登录成功后账号卡片显示脱敏手机号（如 `199****0001`），其次是昵称，最后是 `千问用户-xxxx`。
-
-### 关于原生凭据
-
-原生 cowork 需要四个字段：`serviceTicket`、`kpsWg`、`uId`、`nickname`。
-
-其中 `kpsWg` **不是服务端下发的**，而是客户端用 WSG 对本会话材料做本地派生：
-
-```text
-kpsWg  = wsgEncrypt("token=<serviceTicket>&uid=<uId>&nickname=<nickname>")
-uidWsg = wsgEncrypt(uId)
-uc.ut  = wsgEncrypt(utdid)
+```bash
+magpie plugin add git+ssh://git@github.com/providers-aaaa/magpie-qwenapp.git
+magpie plugin login qwenapp 1
+magpie plugin update
 ```
 
-插件按同一公式派生，并已用真实账号的既有凭据逐字节对拍验证（长度 176、前缀 `O/`、完全一致）。四条缺任何一条都会明确报错，不会用 Web 会话冒充原生登录。
+访问者需要该私有仓库的读取权限和已配置的 GitHub SSH key；每位使用者导入自己的千问账号，不共享仓库作者的凭据或额度。
+
+`dist/magpie-qwenapp-0.2.0-beta.2.tgz` 是标准 npm 打包交付物；当前 magpie CLI 对直接传入本地 `tgz` 的模块展开存在已知问题，不使用它做本机直装。
+
+登录方式：
+
+1. **手机号 + 短信验证码（Beta）**：`magpie plugin login qwenapp 1`。无需客户端、二维码或浏览器；依次输入手机号和 6 位验证码，输入 `0` 可重发。凭据完整后由 magpie 保存。**首次实网测试已完成 Web 短信登录，但原生字段签发返回不完整；第二次诊断由用户取消，因此此入口暂不保证所有账号能直接启用原生聊天。**
+2. **导入千问 Windows 客户端（稳定）**：`magpie plugin login qwenapp 2`。自动解密本地账号并生成独立设备标识；不联网、不打印凭据，无需手填设备 JSON。
+3. **粘贴 Cookie / 完整凭据（兼容）**：`magpie plugin login qwenapp 3`。纯 Cookie 需含 `tongyi_sso_ticket`、`tongyi_sso_ticket_hash`、`XSRF-TOKEN`；只有完整凭据才进入原生 cowork 模式。
 
 ## 调用
 
+通过 magpie 的 OpenAI 兼容端点调用，模型名以 `qwenapp/` 为 provider 前缀：
+
 ```bash
-curl http://127.0.0.1:3425/v1/chat/completions \
+curl.exe http://127.0.0.1:3425/v1/chat/completions \
   -H "Authorization: Bearer <MAGPIE_API_KEY>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -63,50 +66,43 @@ curl http://127.0.0.1:3425/v1/chat/completions \
 模型目录：
 
 ```bash
-curl http://127.0.0.1:3425/v1/models -H "Authorization: Bearer <MAGPIE_API_KEY>"
+curl.exe http://127.0.0.1:3425/v1/models \
+  -H "Authorization: Bearer <MAGPIE_API_KEY>"
 ```
-
-已实测可用模型：`qwen4-max`、`qwen3.8-flash`、`qwen3.8-max`、`qwen3.7-max`。模型列表从账号面板动态读取，失败时使用静态回退。
 
 ## 请求头与官方依赖
 
-插件保留官方请求形状：
+- 保留官方桌面 UA、Origin、Referer、Cookie、`X-U-SIGN-WG`、`X-U-KPS-WG`、`X-U-VCODE` 或 Web 路径的 `x-device-id`、`x-chat-id`、`x-platform`、`x-csrf-token`、`clt-acs-*`、`eo-clt-*`。
+- [official/dependencies.json](official/dependencies.json) 固定所逆向官方构建的 SHA-256；[official/wsg-record.json](official/wsg-record.json) 保存非个人 WSG 常量及原生对照向量。
+- 官方安装目录没有被修改或删除。插件使用纯 JavaScript 签名，因此不重复打包数百 MB 的无用 DLL，也不扩大原生攻击面。
 
-- 桌面 UA（`TONGYI_DESKTOP/5.2.7.307`）、`Origin`、`Referer`、`Cookie`
-- 原生签名：`X-U-SIGN-WG`、`X-U-KPS-WG`、`X-U-VCODE`、`x-utdid`
-- Web 兼容路径：`x-device-id`、`x-chat-id`、`x-platform`、`x-csrf-token`、`clt-acs-*`、`eo-clt-*`
+## 明确边界
 
-`official/` 目录保存所适配官方构建的 SHA-256 哈希清单与非个人的 WSG 常量/对照向量。插件用纯 JavaScript 实现签名，因此**不打包官方二进制**。
+- 原生 cowork 的 `tools` / `tool_calls` 已做真实验证并原样映射；Web 备用路径没有已核实的原生 tools 协议，会返回 `400 unsupported_tools`，不会把工具 schema 注入 system 或静默丢弃工具结果。
+- 图片、音频和文件 content parts 不会被静默丢弃；未支持时返回明确的 `400`。
+- 上游限流、风控验证或登录失效按真实错误返回，不伪造成功文本。`401` 只用于明确登录失效；模型错误不会误停用整个账号。
+- 额度接口没有稳定真实读数时，界面明确标记未知，不把占位值伪装成真实用量。
 
-## 安全设计
+## 安全说明
 
-- **固定出站目标**：HTTPS + 固定 origin/path，禁止 userinfo 与非默认端口，所有请求 `redirect: "error"`。
-- **凭据只在 magpie**：Cookie 与 native 字段只进入 `auth.key`，不写入日志、错误正文或插件缓存。
-- **按账号隔离**：安全缓存、会话映射、token 池一律以完整登录 Cookie 指纹为键。即使两个账号带相同 `uid` 也不会共用缓存。
-- **秘密脱敏**：Cookie、ticket、token、手机号、短信验证码、CSRF、签名在错误和日志中全部脱敏。
-- **额度提示转错误**：千问会把额度/会员卡片当助手正文下发（含未渲染 `{{membership_payment_buttons_card_1}}` 占位符）。插件识别后返回 `429 rate_limited`，并带 `Retry-After`（按提示里的恢复时刻以 UTC+8 计算；解析不到则按 5 小时额度窗口），错误正文写明预计恢复时间。该错误标记为**不可重试**：5 小时窗口内重试没有意义，插件立即失败，由 magpie 的账号接管切到下一个账号。
-- **截断不伪装**：上游流在 `finish_reason` / `[DONE]` 之前结束会返回 `504`，不会补一个假的正常结束。
-- **不碰宿主配置**：不修改 magpie 全局 `proxy`、`settings` 或其他插件。
-
-## 边界
-
-- 图片、音频、文件等非文本 content parts 不会被静默丢弃，未支持时返回 `400`。
-- Web 兼容通道没有已核实的原生 tools 协议，请求工具时返回 `400 unsupported_tools`，不会把工具 schema 注入 system。
-- `401` 只用于有明确登录失效证据的响应；模型级 `403/404` 不会误停用整个账号。
-- 没有可靠额度读数时明确返回未知，不上报 `used:0` 占位。
-- 上游风控、限流、额度耗尽按真实错误返回，不伪造成功文本。
+- Cookie、ticket、kps、签名、token、手机号、短信验证码、CSRF、`smsToken/contextToken` 不写入日志、报告或插件缓存。
+- register 派生 token 缓存按账号指纹隔离，使用原子替换与最小文件权限。
+- **账号显示名**：优先显示脱敏手机号（如 `199****0001`），其次非手机号昵称，最后 `千问用户-<uid 后四位>`；完整手机号、Cookie、ticket、token 绝不进入 accountId、metadata、日志或错误正文。
+- **账号隔离**：缓存文件、会话映射与 token 池一律以完整登录 Cookie 指纹为键。即使两个账号带有相同 uid，也不会共用缓存或会话；同一账号重复登录只多留一份独立缓存，不会串号。
+- 已有旧的 Windows 导入账号若显示成 `API key …`，说明该记录没有 accountId；重新执行一次 `magpie plugin login qwenapp 2` 就会补上脱敏手机号显示名。
+- 不修改 `~/.config/magpie/settings.json`，不把 magpie 全局 `proxy` 指向临时代理。
+- 本地测试使用合成凭据；真实验证脚本必须显式设置 `QIANWEN_LIVE=1`，默认不访问账号或网络。
 
 ## 开发与验证
 
+以下完整测试命令和 `reference/`、`recon/` 证据只在完整源码工作区可用；运行时 tgz 不含测试与研究材料，但包含 `npm run check` 所需的检查器和隐私扫描脚本。
+
 ```bash
 node --check index.mjs
-npm run check                      # 静态契约 + 协议纯函数 + 离线端到端
-node --test tests/*.test.mjs       # 协议、安全、SSE、账号隔离
-node scripts/privacy-scan.mjs .    # 秘密扫描
+npm run check
+node --test tests/*.test.mjs
+node scripts/privacy-scan.mjs
+npm pack --dry-run
 ```
 
-测试全部离线运行，使用合成凭据，不访问真实账号或网络。
-
-## 许可
-
-MIT，见 [LICENSE](LICENSE)。官方构建的商标与版权归其所有者，见 [NOTICE.md](NOTICE.md)。
+逆向证据、开源轮子、精确协议限制和最终验收记录见 [HANDOFF.md](HANDOFF.md) 与 `reference/`、`recon/`。仓库为 `providers-aaaa` 组织的 Private 仓库，安装与更新由成员在本机通过 SSH 执行。

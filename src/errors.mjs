@@ -14,6 +14,12 @@ export const CODES = Object.freeze({
   upstreamError: "upstream_error",
   internalError: "internal_error",
   notImplemented: "not_implemented",
+  invalidCredential: "invalid_credential",
+  upstreamUnreachable: "upstream_unreachable",
+  wafBlocked: "waf_blocked",
+  bridgeUnavailable: "browser_bridge_unavailable",
+  unsupportedSystemRole: "unsupported_system_role",
+  warmTimeout: "warmup_timeout",
 })
 
 export class QwenError extends Error {
